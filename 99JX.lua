@@ -91,14 +91,15 @@ local Tab_Collect = Window:Tab({
 })
 
 -- ============================================================
--- 核心逻辑：砍树光环 / 杀戮光环 / 传送到篝火 / 收集
+-- 核心逻辑
 -- ============================================================
 do
     local CONFIG = {
         -- 砍树光环
+        CHOP_RADIUS = 45,
         TREE_KEYWORDS = {
-            "tree", "pine", "fir", "spruce", "oak", "birch", "trunk", "stump", "log",
-            "树", "松", "杉", "桦", "橡", "树干", "树桩", "原木"
+            "tree", "pine", "fir", "spruce", "oak", "birch", "trunk", "stump",
+            "树", "松", "杉", "桦", "橡", "树干", "树桩"
         },
         TREE_BLACKLIST = {
             "camp", "campfire", "tent", "shelter", "base", "cabin", "hut",
@@ -109,7 +110,8 @@ do
         },
         AXE_KEYWORDS = { "axe", "hatchet", "chopper", "saw", "斧", "砍" },
 
-        -- 杀戮光环（怪物 / 动物 / 敌人）
+        -- 杀戮光环
+        KILL_RADIUS = 45,
         KILL_KEYWORDS = {
             "wolf", "bear", "boar", "deer", "moose", "cougar", "fox", "animal", "mob",
             "monster", "enemy", "zombie", "creature", "npc", "boss", "stalker",
@@ -127,25 +129,31 @@ do
 
         -- 传送到篝火
         CAMPFIRE_KEYWORDS = {
-            "campfire", "camp_fire", "fire", "fireplace", "bonfire", "firepit", "camp",
-            "篝火", "火堆", "营火", "火"
+            "campfire", "camp_fire", "fireplace", "bonfire", "firepit",
+            "篝火", "火堆", "营火"
         },
         CAMPFIRE_BLACKLIST = {
             "tree", "rock", "wolf", "bear", "player", "character", "ui", "gui", "icon",
-            "树", "石头", "狼", "熊"
+            "burn", "burning", "torch", "树", "石头", "狼", "熊"
         },
 
-        -- 收集物品
+        -- 收集：木头（只认纯木头掉落物）
         WOOD_KEYWORDS = {
-            "wood", "log", "plank", "stick", "branch", "timber", "lumber", "firewood", "fuel", "burn", "burning",
-            "木", "木头", "原木", "木柴", "柴", "木板", "树枝", "木材", "燃烧"
+            "wood", "woodlog", "wood_log", "log", "timber", "lumber",
+            "木头", "原木", "木料"
         },
         WOOD_BLACKLIST = {
-            "tree", "pine", "fir", "spruce", "trunk", "leaf", "leaves",
-            "axe", "hatchet", "tool", "shovel", "pickaxe",
+            "tree", "pine", "fir", "spruce", "trunk", "branch", "leaf", "leaves",
+            "campfire", "camp_fire", "fire", "fireplace", "bonfire", "firepit",
+            "burn", "burning", "burnt", "charcoal", "ember", "torch", "furnace", "stove",
+            "wall", "floor", "roof", "foundation", "fence", "gate", "cabin", "house", "hut", "tent", "shelter",
+            "axe", "hatchet", "tool", "shovel", "pickaxe", "weapon",
             "player", "character", "ui", "gui", "icon", "shop",
-            "树", "斧", "铲", "工具", "商店"
+            "树", "树干", "树枝", "树叶", "火", "篝火", "营火", "燃烧", "炭", "火炬", "熔炉",
+            "墙", "地板", "屋顶", "栅栏", "门", "木屋", "帐篷", "庇护所", "斧", "铲", "工具", "商店"
         },
+
+        -- 收集：胡萝卜
         CARROT_KEYWORDS = {
             "carrot", "carrots", "veg", "vegetable",
             "胡萝卜", "萝卜"
@@ -154,23 +162,47 @@ do
             "player", "character", "ui", "gui", "icon", "shop", "seed", "bag",
             "种子", "袋", "商店"
         },
+
+        -- 收集：生肉
         MEAT_KEYWORDS = {
-            "rawmeat", "raw_meat", "raw meat", "meat", "venison", "steak", "beef", "pork", "flesh", "food",
-            "生肉", "肉", "鹿肉", "牛肉", "猪肉", "食物"
+            "rawmeat", "raw_meat", "raw meat", "meat", "venison", "steak", "beef", "pork", "flesh",
+            "生肉", "肉", "鹿肉", "牛肉", "猪肉"
         },
         MEAT_BLACKLIST = {
             "cooked", "cook", "grill", "plate", "player", "character", "ui", "gui", "icon", "shop",
             "熟", "烤", "盘", "商店"
         },
 
-        AURA_RADIUS = 45,          -- studs，光环搜索半径
-        AURA_INTERVAL = 0.12,      -- 秒，光环循环间隔
-        AUTO_APPROACH = true,      -- 光环内没目标时自动靠近最近的一个
-        APPROACH_DIST = 5,         -- studs，靠近目标的停靠距离
-        TELEPORT_Y_OFFSET = 3,     -- studs，传送到篝火的抬高
-        MAX_CAMPFIRE_DISTANCE = 3000, -- studs，篝火搜索范围
-        GATHER_ROUNDS = 8,         -- 收集循环轮数
-        GATHER_INTERVAL = 0.06,    -- 秒，每轮间隔
+        -- 收集：绷带 / 医疗包
+        BANDAGE_KEYWORDS = {
+            "bandage", "bandages", "bandaid", "medkit", "med_kit", "med kit",
+            "medical", "firstaid", "first_aid", "first aid", "healthpack", "heal",
+            "绷带", "医疗包", "急救包", "药包", "血包", "回血"
+        },
+        BANDAGE_BLACKLIST = {
+            "player", "character", "ui", "gui", "icon", "shop", "spawn", "bed", "campfire",
+            "tree", "rock", "wall", "door", "商店", "树", "石头", "墙", "门", "床", "篝火"
+        },
+
+        -- 收集：浆果
+        BERRY_KEYWORDS = {
+            "berry", "berries", "blueberry", "redberry", "raspberry", "blackberry",
+            "strawberry", "cranberry", "lingonberry", "huckleberry", "fruit",
+            "浆果", "莓果", "莓", "蓝莓", "红莓", "草莓", "黑莓", "树莓", "野果"
+        },
+        BERRY_BLACKLIST = {
+            "tree", "pine", "fir", "spruce", "trunk", "branch", "leaf", "leaves",
+            "bush", "shrub", "seed", "bag", "player", "character", "ui", "gui", "icon", "shop",
+            "树", "树干", "树枝", "树叶", "灌木", "种子", "袋", "商店"
+        },
+
+        AURA_INTERVAL = 0.12,
+        APPROACH_DIST = 5,
+        TELEPORT_Y_OFFSET = 3,
+        MAX_CAMPFIRE_DISTANCE = 3000,
+        GATHER_ROUNDS = 6,
+        GATHER_INTERVAL = 0.08,
+        MAX_ITEM_SIZE = 12,
     }
 
     local function getCharacter()
@@ -294,7 +326,6 @@ do
             end
         end
 
-        -- 兜底：任意可用工具
         if equipped then return equipped end
         if backpack then
             for _, tool in ipairs(backpack:GetChildren()) do
@@ -363,7 +394,7 @@ do
     end
 
     -- ============================================================
-    -- 1. 砍树光环
+    -- 1. 砍树光环（范围可调）
     -- ============================================================
     local chopping = false
     local chopThread = nil
@@ -371,7 +402,6 @@ do
     local function isTreeObject(obj)
         if isPlayerCharacter(obj) then return false end
         if not (obj:IsA("BasePart") or obj:IsA("Model")) then return false end
-
         local ownText = getSelfAndParentNames(obj)
         if hasKeyword(ownText, CONFIG.TREE_BLACKLIST) then return false end
         if hasKeyword(ownText, CONFIG.TREE_KEYWORDS) then return true end
@@ -379,11 +409,8 @@ do
         local okTag = pcall(function()
             return CollectionService:HasTag(obj, "Tree")
                 or CollectionService:HasTag(obj, "TreePart")
-                or CollectionService:HasTag(obj, "Wood")
         end)
-        if okTag then return true end
-
-        return false
+        return okTag
     end
 
     local function chopLoop()
@@ -393,20 +420,14 @@ do
                 task.wait(0.15)
             else
                 local tool = equipTool(char, CONFIG.AXE_KEYWORDS)
-                local trees = collectNearbyByKeywords(root.Position, CONFIG.AURA_RADIUS, CONFIG.TREE_KEYWORDS, CONFIG.TREE_BLACKLIST, isTreeObject)
-
-                if #trees == 0 and CONFIG.AUTO_APPROACH then
-                    trees = collectNearbyByKeywords(root.Position, nil, CONFIG.TREE_KEYWORDS, CONFIG.TREE_BLACKLIST, isTreeObject)
-                    if #trees > 0 then
-                        approachTarget(trees[1].part, root)
-                        task.wait(0.06)
-                        trees = collectNearbyByKeywords(root.Position, CONFIG.AURA_RADIUS, CONFIG.TREE_KEYWORDS, CONFIG.TREE_BLACKLIST, isTreeObject)
-                    end
-                end
+                local trees = collectNearbyByKeywords(root.Position, CONFIG.CHOP_RADIUS, CONFIG.TREE_KEYWORDS, CONFIG.TREE_BLACKLIST, isTreeObject)
 
                 if #trees > 0 then
                     local target = trees[1]
                     if target.obj and target.obj.Parent then
+                        if target.dist > CONFIG.APPROACH_DIST then
+                            approachTarget(target.part, root)
+                        end
                         local pos = target.part.Position
                         pcall(function()
                             root.CFrame = CFrame.lookAt(root.Position, Vector3.new(pos.X, root.Position.Y, pos.Z))
@@ -436,7 +457,7 @@ do
     end
 
     -- ============================================================
-    -- 2. 杀戮光环
+    -- 2. 杀戮光环（范围可调）
     -- ============================================================
     local killing = false
     local killThread = nil
@@ -444,16 +465,13 @@ do
     local function isEnemyObject(obj)
         if isPlayerCharacter(obj) then return false end
         if not (obj:IsA("BasePart") or obj:IsA("Model")) then return false end
-
         local ownText = getSelfAndParentNames(obj)
         if hasKeyword(ownText, CONFIG.KILL_BLACKLIST) then return false end
 
-        -- 有 Humanoid 且不属于玩家，或名字命中怪物关键词
         if obj:IsA("Model") then
             local hum = obj:FindFirstChildOfClass("Humanoid")
             if hum and hum.Health > 0 then return true end
         end
-
         if hasKeyword(ownText, CONFIG.KILL_KEYWORDS) then return true end
 
         if obj:IsA("Model") then
@@ -462,7 +480,6 @@ do
                 return true
             end
         end
-
         return false
     end
 
@@ -473,20 +490,14 @@ do
                 task.wait(0.15)
             else
                 local tool = equipTool(char, CONFIG.WEAPON_KEYWORDS)
-                local targets = collectNearbyByKeywords(root.Position, CONFIG.AURA_RADIUS, CONFIG.KILL_KEYWORDS, CONFIG.KILL_BLACKLIST, isEnemyObject)
-
-                if #targets == 0 and CONFIG.AUTO_APPROACH then
-                    targets = collectNearbyByKeywords(root.Position, nil, CONFIG.KILL_KEYWORDS, CONFIG.KILL_BLACKLIST, isEnemyObject)
-                    if #targets > 0 then
-                        approachTarget(targets[1].part, root)
-                        task.wait(0.06)
-                        targets = collectNearbyByKeywords(root.Position, CONFIG.AURA_RADIUS, CONFIG.KILL_KEYWORDS, CONFIG.KILL_BLACKLIST, isEnemyObject)
-                    end
-                end
+                local targets = collectNearbyByKeywords(root.Position, CONFIG.KILL_RADIUS, CONFIG.KILL_KEYWORDS, CONFIG.KILL_BLACKLIST, isEnemyObject)
 
                 if #targets > 0 then
                     local target = targets[1]
                     if target.obj and target.obj.Parent then
+                        if target.dist > CONFIG.APPROACH_DIST then
+                            approachTarget(target.part, root)
+                        end
                         local pos = target.part.Position
                         pcall(function()
                             root.CFrame = CFrame.lookAt(root.Position, Vector3.new(pos.X, root.Position.Y, pos.Z))
@@ -571,7 +582,50 @@ do
     -- ============================================================
     -- 4. 收集物品通用逻辑
     -- ============================================================
-    local function gatherItems(includeKws, excludeKws, label)
+    local function isPickupCandidate(obj, part, includeKws, excludeKws, strictWood)
+        if isPlayerCharacter(obj) then return false end
+
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack and (obj == backpack or obj:IsDescendantOf(backpack)) then return false end
+
+        local ownText = getSelfAndParentNames(obj)
+        if hasKeyword(ownText, excludeKws) then return false end
+
+        local hasFireFx = part:FindFirstChildWhichIsA("Fire", true)
+            or part:FindFirstChildWhichIsA("Smoke", true)
+        if hasFireFx then return false end
+
+        local size = part.Size
+        if size.X > CONFIG.MAX_ITEM_SIZE or size.Y > CONFIG.MAX_ITEM_SIZE or size.Z > CONFIG.MAX_ITEM_SIZE then
+            return false
+        end
+
+        if strictWood then
+            if part.Anchored then return false end
+            if not hasKeyword(ownText, includeKws) then
+                if obj:IsA("Model") then
+                    local childText = getDescendantNames(obj, 8)
+                    if hasKeyword(childText, excludeKws) or not hasKeyword(childText, includeKws) then
+                        return false
+                    end
+                else
+                    return false
+                end
+            end
+            return true
+        end
+
+        local matched = hasKeyword(ownText, includeKws)
+        if not matched and obj:IsA("Model") then
+            local childText = getDescendantNames(obj, 10)
+            if not hasKeyword(childText, excludeKws) and hasKeyword(childText, includeKws) then
+                matched = true
+            end
+        end
+        return matched
+    end
+
+    local function gatherItems(includeKws, excludeKws, label, strictWood)
         local _, root = getCharacter()
         if not root then
             warn("[99Nights] 角色未就绪")
@@ -582,25 +636,25 @@ do
 
         for round = 1, CONFIG.GATHER_ROUNDS do
             local targets = {}
+            local seenModels = {}
+
             for _, obj in ipairs(Workspace:GetDescendants()) do
-                if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerCharacter(obj) then
-                    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-                    local inBackpack = backpack and (obj == backpack or obj:IsDescendantOf(backpack))
-                    if not inBackpack then
-                        local ownText = getSelfAndParentNames(obj)
-                        if not hasKeyword(ownText, excludeKws) then
-                            local matched = hasKeyword(ownText, includeKws)
-                            if not matched and obj:IsA("Model") then
-                                local childText = getDescendantNames(obj, 10)
-                                if not hasKeyword(childText, excludeKws) and hasKeyword(childText, includeKws) then
-                                    matched = true
-                                end
-                            end
-                            if matched then
-                                local part = getTargetPart(obj)
-                                if part then
-                                    table.insert(targets, { obj = obj, part = part })
-                                end
+                if obj:IsA("BasePart") or obj:IsA("Model") then
+                    local skip = false
+                    if obj:IsA("BasePart") then
+                        local model = obj:FindFirstAncestorOfClass("Model")
+                        if model and seenModels[model] then skip = true end
+                    end
+
+                    if not skip then
+                        local part = getTargetPart(obj)
+                        if part and isPickupCandidate(obj, part, includeKws, excludeKws, strictWood) then
+                            table.insert(targets, { obj = obj, part = part })
+                            if obj:IsA("Model") then
+                                seenModels[obj] = true
+                            else
+                                local model = obj:FindFirstAncestorOfClass("Model")
+                                if model then seenModels[model] = true end
                             end
                         end
                     end
@@ -613,13 +667,15 @@ do
                 local obj, part = item.obj, item.part
                 if obj and obj.Parent and part and part.Parent then
                     local offset = Vector3.new(0, 1.5, 0)
-                    local spread = Vector3.new(((i % 5) - 2) * 1.2, 0, (math.floor(i / 5) % 3) * 1.2)
-                    local dest = root.Position + offset + spread
+                    local spread = Vector3.new(((i % 5) - 2) * 1.5, 0, (math.floor(i / 5) % 3) * 1.5)
+                    local destCF = CFrame.new(root.Position + offset + spread)
 
                     pcall(function()
-                        if part.Anchored then part.Anchored = false end
-                        part.CFrame = CFrame.new(dest)
-                        if part:IsA("BasePart") then
+                        if obj:IsA("Model") then
+                            obj:PivotTo(destCF)
+                        else
+                            if part.Anchored then part.Anchored = false end
+                            part.CFrame = destCF
                             part.AssemblyLinearVelocity = Vector3.zero
                             part.Velocity = Vector3.zero
                         end
@@ -641,17 +697,39 @@ do
     -- UI 绑定
     -- ============================================================
     -- 功能
+    Tab_Function:Input({
+        ["Title"] = "砍树范围",
+        ["Desc"] = "输入数字设置砍树光环半径",
+        ["Placeholder"] = "默认 45",
+        ["Value"] = tostring(CONFIG.CHOP_RADIUS),
+        ["Callback"] = function(Value)
+            local n = tonumber(Value)
+            if n and n > 0 then CONFIG.CHOP_RADIUS = n end
+        end
+    })
+
     Tab_Function:Toggle({
         ["Title"] = "砍树光环",
-        ["Desc"] = "自动装备斧头并砍伐附近的树",
+        ["Desc"] = "在设定范围内自动砍树",
         ["Callback"] = function(Enabled)
             if Enabled then startChop() else stopChop() end
         end
     })
 
+    Tab_Function:Input({
+        ["Title"] = "杀戮范围",
+        ["Desc"] = "输入数字设置杀戮光环半径",
+        ["Placeholder"] = "默认 45",
+        ["Value"] = tostring(CONFIG.KILL_RADIUS),
+        ["Callback"] = function(Value)
+            local n = tonumber(Value)
+            if n and n > 0 then CONFIG.KILL_RADIUS = n end
+        end
+    })
+
     Tab_Function:Toggle({
         ["Title"] = "杀戮光环",
-        ["Desc"] = "自动攻击附近的动物/怪物",
+        ["Desc"] = "在设定范围内自动攻击动物/怪物",
         ["Callback"] = function(Enabled)
             if Enabled then startKill() else stopKill() end
         end
@@ -669,9 +747,9 @@ do
     -- 收集
     Tab_Collect:Button({
         ["Title"] = "收集全部木头",
-        ["Desc"] = "把全场木头/原木拉到脚下",
+        ["Desc"] = "只收集散落的木头/原木，不含燃烧物和树",
         ["Callback"] = function()
-            gatherItems(CONFIG.WOOD_KEYWORDS, CONFIG.WOOD_BLACKLIST, "木头")
+            gatherItems(CONFIG.WOOD_KEYWORDS, CONFIG.WOOD_BLACKLIST, "木头", true)
         end
     })
 
@@ -679,7 +757,7 @@ do
         ["Title"] = "收集全部胡萝卜",
         ["Desc"] = "把全场胡萝卜拉到脚下",
         ["Callback"] = function()
-            gatherItems(CONFIG.CARROT_KEYWORDS, CONFIG.CARROT_BLACKLIST, "胡萝卜")
+            gatherItems(CONFIG.CARROT_KEYWORDS, CONFIG.CARROT_BLACKLIST, "胡萝卜", false)
         end
     })
 
@@ -687,7 +765,23 @@ do
         ["Title"] = "收集全部生肉",
         ["Desc"] = "把全场生肉拉到脚下",
         ["Callback"] = function()
-            gatherItems(CONFIG.MEAT_KEYWORDS, CONFIG.MEAT_BLACKLIST, "生肉")
+            gatherItems(CONFIG.MEAT_KEYWORDS, CONFIG.MEAT_BLACKLIST, "生肉", false)
+        end
+    })
+
+    Tab_Collect:Button({
+        ["Title"] = "传送所有绷带医疗包",
+        ["Desc"] = "把全场绷带/医疗包拉到脚下",
+        ["Callback"] = function()
+            gatherItems(CONFIG.BANDAGE_KEYWORDS, CONFIG.BANDAGE_BLACKLIST, "绷带医疗包", false)
+        end
+    })
+
+    Tab_Collect:Button({
+        ["Title"] = "传送所有浆果",
+        ["Desc"] = "把全场浆果拉到脚下",
+        ["Callback"] = function()
+            gatherItems(CONFIG.BERRY_KEYWORDS, CONFIG.BERRY_BLACKLIST, "浆果", false)
         end
     })
 end
