@@ -127,17 +127,21 @@ do
             "刀", "剑", "棒", "矛", "枪", "弓", "斧", "武器"
         },
 
-        -- 传送到篝火
+        -- 传送到篝火（打分版）
         CAMPFIRE_KEYWORDS = {
-            "campfire", "camp_fire", "fireplace", "bonfire", "firepit",
-            "篝火", "火堆", "营火"
+            "campfire", "camp_fire", "camp fire", "fireplace", "bonfire", "firepit", "fire_pit",
+            "hearth", "flame", "fire", "camp", "warm",
+            "篝火", "火堆", "营火", "火焰", "火", "营地", "取暖", "烤火"
         },
         CAMPFIRE_BLACKLIST = {
-            "tree", "rock", "wolf", "bear", "player", "character", "ui", "gui", "icon",
-            "burn", "burning", "torch", "树", "石头", "狼", "熊"
+            "tree", "pine", "fir", "spruce", "trunk", "branch", "leaf", "leaves",
+            "rock", "wolf", "bear", "boar", "deer", "animal", "monster", "enemy",
+            "player", "character", "ui", "gui", "icon", "shop",
+            "wood", "log", "plank", "stick", "charcoal", "ember", "torch", "furnace",
+            "树", "石头", "狼", "熊", "动物", "怪物", "商店", "木头", "原木", "木柴", "炭", "火炬", "熔炉"
         },
 
-        -- 收集：木头（只认纯木头掉落物）
+        -- 收集：木头（纯原木/木料）
         WOOD_KEYWORDS = {
             "wood", "woodlog", "wood_log", "log", "timber", "lumber",
             "木头", "原木", "木料"
@@ -196,13 +200,52 @@ do
             "树", "树干", "树枝", "树叶", "灌木", "种子", "袋", "商店"
         },
 
+        -- 收集：可回收的铁（Sheet Metal / Bolt / Scrap）
+        SCRAP_KEYWORDS = {
+            "sheet metal", "sheetmetal", "sheet_metal", "metal sheet", "metal",
+            "bolt", "bolts", "scrap", "scrap metal", "iron", "iron plate", "plate",
+            "mesh", "wire", "grate", "junk", "radio", "can",
+            "铁板", "铁皮", "螺丝", "螺栓", "铁网", "铁丝网", "废铁", "金属", "铁", "废料"
+        },
+        SCRAP_BLACKLIST = {
+            "tree", "pine", "fir", "spruce", "trunk", "branch", "leaf", "leaves",
+            "campfire", "fire", "furnace", "grinder", "workbench", "bench", "crafting",
+            "wall", "floor", "roof", "foundation", "fence", "gate", "cabin", "house", "hut", "shed", "garage",
+            "door", "window", "bed", "chair", "table", "shelf", "chest", "crate",
+            "player", "character", "ui", "gui", "icon", "shop",
+            "树", "树干", "树枝", "树叶", "篝火", "火", "熔炉", "研磨机", "工作台",
+            "墙", "地板", "屋顶", "栅栏", "门", "窗", "床", "椅子", "桌子", "架子", "箱子", "木屋", "棚屋", "车库", "商店"
+        },
+
+        -- 收集：燃烧物 / 燃料（汽油、煤炭、木板、原木、椅子、生物燃料）
+        FUEL_KEYWORDS = {
+            "gasoline", "gas", "fuel", "fuelcan", "fuel_can", "fuel can", "canister", "jerrycan",
+            "coal", "charcoal", "oil", "oilbarrel", "oil_barrel", "barrel",
+            "wood", "log", "plank", "board", "timber", "lumber", "chair",
+            "biofuel", "poop", "sapling",
+            "汽油", "燃料", "油桶", "油罐", "煤炭", "煤", "木炭", "石油",
+            "木板", "木板条", "木材", "原木", "木柴", "椅子", "生物燃料", "粪便", "树苗"
+        },
+        FUEL_BLACKLIST = {
+            "tree", "pine", "fir", "spruce", "trunk", "branch", "leaf", "leaves",
+            "campfire", "camp_fire", "fireplace", "bonfire", "firepit", "fire",
+            "furnace", "stove", "grinder", "workbench", "bench", "crafting",
+            "wall", "floor", "roof", "foundation", "fence", "gate", "cabin", "house", "hut", "shed", "garage",
+            "door", "window", "bed", "table", "shelf", "chest", "crate",
+            "player", "character", "ui", "gui", "icon", "shop",
+            "树", "树干", "树枝", "树叶", "篝火", "火", "火炉", "熔炉", "研磨机", "工作台",
+            "墙", "地板", "屋顶", "栅栏", "门", "窗", "床", "桌子", "架子", "箱子", "木屋", "棚屋", "车库", "商店"
+        },
+
         AURA_INTERVAL = 0.12,
         APPROACH_DIST = 5,
         TELEPORT_Y_OFFSET = 3,
         MAX_CAMPFIRE_DISTANCE = 3000,
         GATHER_ROUNDS = 6,
         GATHER_INTERVAL = 0.08,
-        MAX_ITEM_SIZE = 12,
+        MAX_ITEM_SIZE = 14,          -- 普通掉落物上限
+        MAX_SCRAP_SIZE = 20,         -- 铁板尺寸可能偏大，放宽一点
+        MAX_FUEL_SIZE = 18,          -- 油桶/煤炭块尺寸放宽
     }
 
     local function getCharacter()
@@ -527,8 +570,81 @@ do
     end
 
     -- ============================================================
-    -- 3. 传送到篝火
+    -- 3. 传送到篝火（打分版）
     -- ============================================================
+    local function getTargetPosition(obj)
+        if not obj or not obj.Parent then return nil end
+        if obj:IsA("BasePart") then return obj.Position end
+        if obj:IsA("Model") then
+            local ok, cf = pcall(function() return obj:GetPivot() end)
+            if ok and cf then return cf.Position end
+            local part = obj:FindFirstChildWhichIsA("BasePart", true)
+            if part then return part.Position end
+        end
+        return nil
+    end
+
+    local function scoreCampfire(obj, origin)
+        if isPlayerCharacter(obj) then return -1 end
+        if not (obj:IsA("BasePart") or obj:IsA("Model")) then return -1 end
+
+        local ownText = getSelfAndParentNames(obj)
+        if hasKeyword(ownText, CONFIG.CAMPFIRE_BLACKLIST) then return -1 end
+
+        local promptText = getPromptText(obj)
+        local childText = obj:IsA("Model") and getDescendantNames(obj, 12) or ""
+        local combined = ownText .. " " .. promptText .. " " .. childText
+
+        if not hasKeyword(combined, CONFIG.CAMPFIRE_KEYWORDS) then return -1 end
+
+        local score = 0
+
+        if hasKeyword(ownText, {
+            "campfire", "camp_fire", "camp fire", "bonfire", "firepit", "fire_pit",
+            "篝火", "火堆", "营火"
+        }) then
+            score = score + 200
+        end
+
+        if hasKeyword(ownText, {
+            "fireplace", "hearth", "flame", "fire", "camp", "warm",
+            "火焰", "火", "营地", "取暖"
+        }) then
+            score = score + 100
+        end
+
+        if hasKeyword(promptText, {
+            "warm", "sit", "rest", "sleep", "cook", "roast", "use",
+            "取暖", "烤火", "休息", "做饭", "使用"
+        }) then
+            score = score + 120
+        end
+
+        if hasKeyword(childText, { "fire", "flame", "smoke", "火", "焰" }) then
+            score = score + 80
+        end
+
+        local fxCount = 0
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("Fire") or d:IsA("Smoke") or d:IsA("PointLight") or d:IsA("SpotLight") then
+                fxCount = fxCount + 1
+                if fxCount >= 3 then break end
+            end
+        end
+        if fxCount > 0 then score = score + 100 end
+
+        local pos = getTargetPosition(obj)
+        if pos and origin then
+            local dist = (pos - origin).Magnitude
+            if dist > CONFIG.MAX_CAMPFIRE_DISTANCE then
+                return -1
+            end
+            score = score + math.max(0, 100 - dist / 30)
+        end
+
+        return score
+    end
+
     local function teleportToCampfire()
         local _, root = getCharacter()
         if not root then
@@ -537,21 +653,17 @@ do
         end
 
         local origin = root.Position
-        local bestObj, bestDist = nil, math.huge
+        local bestObj, bestScore, bestDist = nil, 0, math.huge
 
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerCharacter(obj) then
-                local ownText = getSelfAndParentNames(obj)
-                if not hasKeyword(ownText, CONFIG.CAMPFIRE_BLACKLIST) then
-                    local promptText = getPromptText(obj)
-                    local combined = ownText .. " " .. promptText
-                    if hasKeyword(combined, CONFIG.CAMPFIRE_KEYWORDS) then
-                        local part = getTargetPart(obj)
-                        if part then
-                            local d = (part.Position - origin).Magnitude
-                            if d <= CONFIG.MAX_CAMPFIRE_DISTANCE and d < bestDist then
-                                bestObj, bestDist = obj, d
-                            end
+            if obj:IsA("BasePart") or obj:IsA("Model") then
+                local score = scoreCampfire(obj, origin)
+                if score > 0 then
+                    local pos = getTargetPosition(obj)
+                    if pos then
+                        local d = (pos - origin).Magnitude
+                        if score > bestScore or (score == bestScore and d < bestDist) then
+                            bestObj, bestScore, bestDist = obj, score, d
                         end
                     end
                 end
@@ -559,30 +671,56 @@ do
         end
 
         if not bestObj then
-            warn("[99Nights] 未找到篝火，检查 CONFIG.CAMPFIRE_KEYWORDS")
+            local found = {}
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerCharacter(obj) then
+                    local text = getSelfAndParentNames(obj)
+                    if string.find(text, "fire", 1, true)
+                        or string.find(text, "camp", 1, true)
+                        or string.find(text, "火", 1, true) then
+                        table.insert(found, obj:GetFullName())
+                        if #found >= 15 then break end
+                    end
+                end
+            end
+            warn("[99Nights] 未找到篝火。候选对象: " .. (#found > 0 and table.concat(found, " | ") or "无"))
             return false
         end
 
-        local part = getTargetPart(bestObj)
-        if not part then return false end
+        local pos = getTargetPosition(bestObj)
+        if not pos then return false end
+        local dest = pos + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0)
 
-        pcall(function()
-            root.Anchored = false
-            root.AssemblyLinearVelocity = Vector3.zero
-            root.Velocity = Vector3.zero
-            root.RotVelocity = Vector3.zero
-            root.CFrame = CFrame.new(part.Position + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0))
+        task.spawn(function()
+            local endTime = os.clock() + 0.15
+            while os.clock() < endTime do
+                local _, r = getCharacter()
+                if r then
+                    pcall(function()
+                        r.Anchored = false
+                        r.AssemblyLinearVelocity = Vector3.zero
+                        r.Velocity = Vector3.zero
+                        r.RotVelocity = Vector3.zero
+                        r.CFrame = CFrame.new(dest)
+                    end)
+                end
+                RunService.Heartbeat:Wait()
+            end
         end)
 
-        triggerInteractions(bestObj, part, root)
-        print(string.format("[99Nights] 已传送到篝火 (%s)，距离 %.1f studs", bestObj:GetFullName(), bestDist))
+        local part = getTargetPart(bestObj)
+        if part then
+            triggerInteractions(bestObj, part, root)
+        end
+
+        print(string.format("[99Nights] 已传送到篝火 (%s)，分数 %d，距离 %.1f studs", bestObj:GetFullName(), bestScore, bestDist))
         return true
     end
 
     -- ============================================================
     -- 4. 收集物品通用逻辑
     -- ============================================================
-    local function isPickupCandidate(obj, part, includeKws, excludeKws, strictWood)
+    local function isPickupCandidate(obj, part, includeKws, excludeKws, strictWood, sizeLimit)
         if isPlayerCharacter(obj) then return false end
 
         local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
@@ -595,8 +733,9 @@ do
             or part:FindFirstChildWhichIsA("Smoke", true)
         if hasFireFx then return false end
 
+        local limit = sizeLimit or CONFIG.MAX_ITEM_SIZE
         local size = part.Size
-        if size.X > CONFIG.MAX_ITEM_SIZE or size.Y > CONFIG.MAX_ITEM_SIZE or size.Z > CONFIG.MAX_ITEM_SIZE then
+        if size.X > limit or size.Y > limit or size.Z > limit then
             return false
         end
 
@@ -625,7 +764,7 @@ do
         return matched
     end
 
-    local function gatherItems(includeKws, excludeKws, label, strictWood)
+    local function gatherItems(includeKws, excludeKws, label, strictWood, sizeLimit)
         local _, root = getCharacter()
         if not root then
             warn("[99Nights] 角色未就绪")
@@ -648,7 +787,7 @@ do
 
                     if not skip then
                         local part = getTargetPart(obj)
-                        if part and isPickupCandidate(obj, part, includeKws, excludeKws, strictWood) then
+                        if part and isPickupCandidate(obj, part, includeKws, excludeKws, strictWood, sizeLimit)                         if part and isPickupCandidate(obj, part, includeKws, excludeKws, strictWood, sizeLimit) then
                             table.insert(targets, { obj = obj, part = part })
                             if obj:IsA("Model") then
                                 seenModels[obj] = true
@@ -747,7 +886,7 @@ do
     -- 收集
     Tab_Collect:Button({
         ["Title"] = "收集全部木头",
-        ["Desc"] = "只收集散落的木头/原木，不含燃烧物和树",
+        ["Desc"] = "只收集散落的原木/木料，不含燃烧物和树",
         ["Callback"] = function()
             gatherItems(CONFIG.WOOD_KEYWORDS, CONFIG.WOOD_BLACKLIST, "木头", true)
         end
@@ -784,4 +923,20 @@ do
             gatherItems(CONFIG.BERRY_KEYWORDS, CONFIG.BERRY_BLACKLIST, "浆果", false)
         end
     })
-end
+
+    Tab_Collect:Button({
+        ["Title"] = "收集所有可回收的铁",
+        ["Desc"] = "收集铁板(Sheet Metal)、螺丝(Bolt)、废铁等",
+        ["Callback"] = function()
+            gatherItems(CONFIG.SCRAP_KEYWORDS, CONFIG.SCRAP_BLACKLIST, "可回收的铁", false, CONFIG.MAX_SCRAP_SIZE)
+        end
+    })
+
+    Tab_Collect:Button({
+        ["Title"] = "收集所有燃烧物",
+        ["Desc"] = "收集汽油、煤炭、木板、原木、椅子等燃料",
+        ["Callback"] = function()
+            gatherItems(CONFIG.FUEL_KEYWORDS, CONFIG.FUEL_BLACKLIST, "燃烧物", false, CONFIG.MAX_FUEL_SIZE)
+        end
+    })
+    end
