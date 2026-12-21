@@ -54,13 +54,14 @@ do
         KILL_RADIUS = 45,
         AURA_INTERVAL = 0.12,
         APPROACH_DIST = 5,
-        TELEPORT_Y_OFFSET = 3,
+        TELEPORT_Y_OFFSET = 4,
         GATHER_ROUNDS = 6,
         GATHER_INTERVAL = 0.08,
+        MAX_LOG_SIZE = 12,
         MAX_ITEM_SIZE = 25,
 
         -- 收集关键词
-        LOG_KEYWORDS     = { "log" },
+        LOG_KEYWORDS     = { "log", "woodlog", "wood_log", "wood log", "tree log" },
         CARROT_KEYWORDS  = { "carrot" },
         BERRY_KEYWORDS   = { "berry" },
         MEDICAL_KEYWORDS = { "bandage", "medkit" },
@@ -99,6 +100,18 @@ do
         return false
     end
 
+    local function hasExactWord(text, kws)
+        local low = string.lower(tostring(text or ""))
+        for _, kw in ipairs(kws) do
+            local k = string.lower(kw)
+            if low == k then return true end
+            if low:find("%f[%w]" .. k .. "%f[%W]") then return true end
+            if low:find("%f[%w]" .. k .. "$") then return true end
+            if low:find("^" .. k .. "%f[%W]") then return true end
+        end
+        return false
+    end
+
     local function getCombinedName(obj)
         local t = { string.lower(obj.Name) }
         if obj:IsA("Model") then
@@ -130,6 +143,35 @@ do
             return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
         end
         return nil
+    end
+
+    -- 判断是否属于篝火/火堆/建筑结构（避免把篝火或场景木头拉走）
+    local function isPartOfCampfireOrStructure(obj)
+        local cur = obj
+        for _ = 1, 4 do
+            if not cur or cur == Workspace then break end
+            local n = string.lower(cur.Name)
+            if n:find("campfire", 1, true)
+                or n:find("camp_fire", 1, true)
+                or n:find("camp fire", 1, true)
+                or n:find("bonfire", 1, true)
+                or n:find("firepit", 1, true)
+                or n:find("fire_pit", 1, true)
+                or n:find("wall", 1, true)
+                or n:find("floor", 1, true)
+                or n:find("roof", 1, true)
+                or n:find("house", 1, true)
+                or n:find("cabin", 1, true)
+                or n:find("hut", 1, true)
+                or n:find("shelter", 1, true) then
+                return true
+            end
+            if cur:FindFirstChildWhichIsA("Fire", true) or cur:FindFirstChildWhichIsA("Smoke", true) then
+                return true
+            end
+            cur = cur.Parent
+        end
+        return false
     end
 
     local function triggerInteractions(container, part, root)
@@ -225,7 +267,10 @@ do
                 task.wait(0.15)
             else
                 local tool = equipTool(char)
-                local trees = collectNearby(root.Position, CONFIG.CHOP_RADIUS, CONFIG.TREE_KEYWORDS)
+                local trees = collectNearby(root.Position, CONFIG.CHOP_RADIUS, CONFIG.TREE_KEYWORDS, function(obj)
+                    local n = string.lower(obj.Name)
+                    return not n:find("log", 1, true) and not isPartOfCampfireOrStructure(obj)
+                end)
                 if #trees > 0 then
                     local target = trees[1]
                     if target.dist > CONFIG.APPROACH_DIST then
@@ -246,6 +291,7 @@ do
     local killing, killThread = false, nil
     local function isEnemy(obj)
         if isPlayerCharacter(obj) then return false end
+        if isPartOfCampfireOrStructure(obj) then return false end
         if obj:IsA("Model") then
             local hum = obj:FindFirstChildOfClass("Humanoid")
             if hum and hum.Health > 0 then return true end
@@ -277,7 +323,7 @@ do
         end
     end
 
-    -- 传送到篝火：只找名字含 campfire 的对象
+    -- 传送到篝火（识别 Campfire / FirePit / 火焰模型，只移动玩家不移动篝火）
     local function teleportToCampfire()
         local _, root = getCharacter()
         if not root then
@@ -286,16 +332,36 @@ do
         end
 
         local origin = root.Position
-        local bestObj, bestDist = nil, math.huge
+        local bestObj, bestScore, bestDist = nil, 0, math.huge
 
         for _, obj in ipairs(Workspace:GetDescendants()) do
             if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerCharacter(obj) then
-                if string.find(string.lower(obj.Name), "campfire", 1, true) then
-                    local part = getTargetPart(obj)
-                    if part then
-                        local d = (part.Position - origin).Magnitude
-                        if d < bestDist then
-                            bestObj, bestDist = obj, d
+                local n = string.lower(obj.Name)
+                if not (n:find("firework", 1, true) or n:find("firefly", 1, true) or n:find("firearm", 1, true)) then
+                    local score = 0
+                    if n:find("campfire", 1, true) or n:find("camp_fire", 1, true) or n:find("camp fire", 1, true) or n:find("bonfire", 1, true) or n:find("firepit", 1, true) then
+                        score = score + 300
+                    end
+
+                    local hasFireFx = obj:FindFirstChildWhichIsA("Fire", true) ~= nil
+                    if hasFireFx then score = score + 150 end
+
+                    local hasPrompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
+                    if hasPrompt then score = score + 100 end
+
+                    if n == "fire" or n:find("fire", 1, true) or n:find("camp", 1, true) then
+                        score = score + 60
+                    end
+
+                    if score >= 150 then
+                        local part = getTargetPart(obj)
+                        if part then
+                            local d = (part.Position - origin).Magnitude
+                            if d < 3000 then
+                                if score > bestScore or (score == bestScore and d < bestDist) then
+                                    bestObj, bestScore, bestDist = obj, score, d
+                                end
+                            end
                         end
                     end
                 end
@@ -303,12 +369,18 @@ do
         end
 
         if not bestObj then
-            warn("[99Nights] 未找到 Campfire")
+            warn("[99Nights] 未找到篝火")
             return
         end
 
         local part = getTargetPart(bestObj)
-        local dest = part.Position + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0)
+        local targetPos = part.Position
+        local dir = origin - targetPos
+        local flat = Vector3.new(dir.X, 0, dir.Z)
+        if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
+        flat = flat.Unit
+
+        local dest = targetPos + flat * 4 + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0)
 
         task.spawn(function()
             local endTime = os.clock() + 0.15
@@ -328,11 +400,11 @@ do
         end)
 
         triggerInteractions(bestObj, part, root)
-        print(string.format("[99Nights] 已传送到 Campfire (%s)", bestObj:GetFullName()))
+        print(string.format("[99Nights] 已传送到篝火 (%s)", bestObj:GetFullName()))
     end
 
     -- 收集物品
-    local function gatherItems(kws, label)
+    local function gatherItems(kws, label, strictLog)
         local _, root = getCharacter()
         if not root then
             warn("[99Nights] 角色未就绪")
@@ -352,11 +424,34 @@ do
                         if model and seenModels[model] then skip = true end
                     end
 
-                    if not skip then
+                    if not skip and not isPartOfCampfireOrStructure(obj) then
                         local part = getTargetPart(obj)
-                        if part and hasKeyword(getCombinedName(obj), kws) then
-                            local s = part.Size
-                            if s.X <= CONFIG.MAX_ITEM_SIZE and s.Y <= CONFIG.MAX_ITEM_SIZE and s.Z <= CONFIG.MAX_ITEM_SIZE then
+                        if part then
+                            local matched = false
+                            if strictLog then
+                                -- 只认砍树掉落的原木：名称精确含 log 词，且未锚定，不是树本体
+                                local n = string.lower(obj.Name)
+                                matched = hasExactWord(n, kws)
+                                if matched and part.Anchored then
+                                    -- 锚定的通常是场景木头/篝火木柴，跳过
+                                    matched = false
+                                end
+                                if matched and (n:find("tree", 1, true) or n:find("pine", 1, true) or n:find("fir", 1, true)) then
+                                    matched = false
+                                end
+                                local s = part.Size
+                                if s.X > CONFIG.MAX_LOG_SIZE or s.Y > CONFIG.MAX_LOG_SIZE or s.Z > CONFIG.MAX_LOG_SIZE then
+                                    matched = false
+                                end
+                            else
+                                matched = hasKeyword(getCombinedName(obj), kws)
+                                local s = part.Size
+                                if s.X > CONFIG.MAX_ITEM_SIZE or s.Y > CONFIG.MAX_ITEM_SIZE or s.Z > CONFIG.MAX_ITEM_SIZE then
+                                    matched = false
+                                end
+                            end
+
+                            if matched then
                                 table.insert(targets, { obj = obj, part = part })
                                 if obj:IsA("Model") then
                                     seenModels[obj] = true
@@ -464,36 +559,36 @@ do
     -- UI：收集
     Tab_Collect:Button({
         ["Title"] = "收集全部木头",
-        ["Callback"] = function() gatherItems(CONFIG.LOG_KEYWORDS, "木头(Log)") end
+        ["Callback"] = function() gatherItems(CONFIG.LOG_KEYWORDS, "砍树掉落木头", true) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集全部胡萝卜",
-        ["Callback"] = function() gatherItems(CONFIG.CARROT_KEYWORDS, "胡萝卜(Carrot)") end
+        ["Callback"] = function() gatherItems(CONFIG.CARROT_KEYWORDS, "胡萝卜(Carrot)", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集全部浆果",
-        ["Callback"] = function() gatherItems(CONFIG.BERRY_KEYWORDS, "浆果(Berry)") end
+        ["Callback"] = function() gatherItems(CONFIG.BERRY_KEYWORDS, "浆果(Berry)", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有医疗用品",
-        ["Callback"] = function() gatherItems(CONFIG.MEDICAL_KEYWORDS, "医疗用品") end
+        ["Callback"] = function() gatherItems(CONFIG.MEDICAL_KEYWORDS, "医疗用品", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有生肉",
-        ["Callback"] = function() gatherItems(CONFIG.RAWMEAT_KEYWORDS, "生肉") end
+        ["Callback"] = function() gatherItems(CONFIG.RAWMEAT_KEYWORDS, "生肉", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有铁",
-        ["Callback"] = function() gatherItems(CONFIG.IRON_KEYWORDS, "铁/废料") end
+        ["Callback"] = function() gatherItems(CONFIG.IRON_KEYWORDS, "铁/废料", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有燃烧品",
-        ["Callback"] = function() gatherItems(CONFIG.FUEL_KEYWORDS, "燃烧品") end
+        ["Callback"] = function() gatherItems(CONFIG.FUEL_KEYWORDS, "燃烧品", false) end
     })
 end
