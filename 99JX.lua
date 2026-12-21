@@ -24,7 +24,7 @@ do
     Library = res
 end
 
--- 创建窗口（无背景图、无蓝色边框）
+-- 创建窗口
 local Window = Library:CreateWindow({
     ["Folder"] = "MyTestHub",
     ["Title"] = "森林中的99夜",
@@ -54,14 +54,13 @@ do
         KILL_RADIUS = 45,
         AURA_INTERVAL = 0.12,
         APPROACH_DIST = 5,
-        TELEPORT_Y_OFFSET = 4,
+        TELEPORT_Y_OFFSET = 3,
         GATHER_ROUNDS = 6,
         GATHER_INTERVAL = 0.08,
         MAX_LOG_SIZE = 12,
         MAX_ITEM_SIZE = 25,
 
-        -- 收集关键词
-        LOG_KEYWORDS     = { "log", "woodlog", "wood_log", "wood log", "tree log" },
+        LOG_KEYWORDS     = { "log" },
         CARROT_KEYWORDS  = { "carrot" },
         BERRY_KEYWORDS   = { "berry" },
         MEDICAL_KEYWORDS = { "bandage", "medkit" },
@@ -145,10 +144,24 @@ do
         return nil
     end
 
-    -- 判断是否属于篝火/火堆/建筑结构（避免把篝火或场景木头拉走）
+    local function getObjectCenter(obj)
+        if not obj or not obj.Parent then return nil end
+        if obj:IsA("BasePart") then return obj.Position end
+        if obj:IsA("Model") then
+            local ok, cf = pcall(function() return obj:GetBoundingBox() end)
+            if ok and cf then return cf.Position end
+            local ok2, pivot = pcall(function() return obj:GetPivot() end)
+            if ok2 and pivot then return pivot.Position end
+            local part = obj:FindFirstChildWhichIsA("BasePart", true)
+            if part then return part.Position end
+        end
+        return nil
+    end
+
+    -- 收集木头时排除篝火/建筑/场景火源
     local function isPartOfCampfireOrStructure(obj)
         local cur = obj
-        for _ = 1, 4 do
+        for _ = 1, 6 do
             if not cur or cur == Workspace then break end
             local n = string.lower(cur.Name)
             if n:find("campfire", 1, true)
@@ -157,6 +170,10 @@ do
                 or n:find("bonfire", 1, true)
                 or n:find("firepit", 1, true)
                 or n:find("fire_pit", 1, true)
+                or n:find("fireplace", 1, true)
+                or n:find("torch", 1, true)
+                or n:find("furnace", 1, true)
+                or n:find("stove", 1, true)
                 or n:find("wall", 1, true)
                 or n:find("floor", 1, true)
                 or n:find("roof", 1, true)
@@ -166,8 +183,12 @@ do
                 or n:find("shelter", 1, true) then
                 return true
             end
-            if cur:FindFirstChildWhichIsA("Fire", true) or cur:FindFirstChildWhichIsA("Smoke", true) then
-                return true
+            if cur:IsA("Model") or cur:IsA("Folder") then
+                if cur:FindFirstChildWhichIsA("Fire", true)
+                    or cur:FindFirstChildWhichIsA("Smoke", true)
+                    or cur:FindFirstChildWhichIsA("PointLight", true) then
+                    return true
+                end
             end
             cur = cur.Parent
         end
@@ -323,7 +344,69 @@ do
         end
     end
 
-    -- 传送到篝火（识别 Campfire / FirePit / 火焰模型，只移动玩家不移动篝火）
+    -- 获取篝火火焰中心
+    local function getCampfireCenter(obj)
+        local fire = obj:FindFirstChildWhichIsA("Fire", true)
+        if fire and fire.Parent and fire.Parent:IsA("BasePart") then
+            return fire.Parent.Position
+        end
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local n = string.lower(d.Name)
+                if n:find("fire", 1, true) or n:find("flame", 1, true) then
+                    return d.Position
+                end
+            end
+        end
+        return getObjectCenter(obj)
+    end
+
+    -- 判断篝火候选并打分
+    local function campfireScore(obj)
+        if isPlayerCharacter(obj) then return -1 end
+        if not (obj:IsA("BasePart") or obj:IsA("Model")) then return -1 end
+
+        local name = string.lower(obj.Name)
+        for _, bad in ipairs({ "firework", "firefly", "gun", "torch", "candle", "lantern", "furnace", "stove", "grill", "firearm", "icon", "ui", "gui", "wood", "log" }) do
+            if name:find(bad, 1, true) then return -1 end
+        end
+
+        local score = 0
+
+        if name == "campfire" or name == "camp fire" or name == "camp_fire" then
+            score = score + 1000
+        elseif name:find("campfire", 1, true) or name:find("camp fire", 1, true) or name:find("camp_fire", 1, true) or name:find("bonfire", 1, true) or name:find("firepit", 1, true) or name:find("fire pit", 1, true) or name:find("fire_pit", 1, true) or name:find("fireplace", 1, true) then
+            score = score + 900
+        end
+
+        local hasFire = obj:FindFirstChildWhichIsA("Fire", true) ~= nil
+        if hasFire then score = score + 500 end
+
+        local hasPrompt = false
+        local list = obj:GetDescendants()
+        for _, d in ipairs(list) do
+            if d:IsA("ProximityPrompt") then
+                local txt = string.lower((d.ActionText or "") .. " " .. (d.ObjectText or ""))
+                if txt:find("fire", 1, true) or txt:find("fuel", 1, true) or txt:find("wood", 1, true) or txt:find("warm", 1, true) or txt:find("cook", 1, true) or txt:find("light", 1, true) or txt:find("tend", 1, true) then
+                    hasPrompt = true
+                    break
+                end
+            end
+        end
+        if hasPrompt then score = score + 300 end
+
+        if name:find("fire", 1, true) or name:find("camp", 1, true) then
+            score = score + 150
+        end
+
+        if obj:IsA("Model") then
+            score = score + 80
+        end
+
+        return score
+    end
+
+    -- 传送到篝火
     local function teleportToCampfire()
         local _, root = getCharacter()
         if not root then
@@ -332,58 +415,65 @@ do
         end
 
         local origin = root.Position
-        local bestObj, bestScore, bestDist = nil, 0, math.huge
+        local bestObj, bestScore, bestDist, bestCenter = nil, 0, math.huge, nil
+        local fallbackObjs = {}
 
         for _, obj in ipairs(Workspace:GetDescendants()) do
-            if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerCharacter(obj) then
-                local n = string.lower(obj.Name)
-                if not (n:find("firework", 1, true) or n:find("firefly", 1, true) or n:find("firearm", 1, true)) then
-                    local score = 0
-                    if n:find("campfire", 1, true) or n:find("camp_fire", 1, true) or n:find("camp fire", 1, true) or n:find("bonfire", 1, true) or n:find("firepit", 1, true) then
-                        score = score + 300
-                    end
-
-                    local hasFireFx = obj:FindFirstChildWhichIsA("Fire", true) ~= nil
-                    if hasFireFx then score = score + 150 end
-
-                    local hasPrompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil
-                    if hasPrompt then score = score + 100 end
-
-                    if n == "fire" or n:find("fire", 1, true) or n:find("camp", 1, true) then
-                        score = score + 60
-                    end
-
-                    if score >= 150 then
-                        local part = getTargetPart(obj)
-                        if part then
-                            local d = (part.Position - origin).Magnitude
-                            if d < 3000 then
-                                if score > bestScore or (score == bestScore and d < bestDist) then
-                                    bestObj, bestScore, bestDist = obj, score, d
-                                end
+            if obj:IsA("BasePart") or obj:IsA("Model") then
+                local s = campfireScore(obj)
+                if s >= 600 then
+                    local center = getCampfireCenter(obj)
+                    if center then
+                        local d = (center - origin).Magnitude
+                        if d < 5000 then
+                            if s > bestScore or (s == bestScore and d < bestDist) then
+                                bestObj, bestScore, bestDist, bestCenter = obj, s, d, center
                             end
+                        end
+                    end
+                elseif s > 0 then
+                    local center = getCampfireCenter(obj)
+                    if center then
+                        local d = (center - origin).Magnitude
+                        if d < 5000 then
+                            table.insert(fallbackObjs, { obj = obj, score = s, dist = d, center = center })
                         end
                     end
                 end
             end
         end
 
-        if not bestObj then
-            warn("[99Nights] 未找到篝火")
+        -- 如果没强命中，从 fallback 里选分数最高且最近的
+        if not bestObj and #fallbackObjs > 0 then
+            table.sort(fallbackObjs, function(a, b)
+                if a.score ~= b.score then return a.score > b.score end
+                return a.dist < b.dist
+            end)
+            local f = fallbackObjs[1]
+            bestObj, bestScore, bestDist, bestCenter = f.obj, f.score, f.dist, f.center
+        end
+
+        if not bestObj or not bestCenter then
+            warn("[99Nights] 未找到篝火，可打印附近含 fire 的对象名")
+            local names = {}
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if (d:IsA("Model") or d:IsA("BasePart")) and string.lower(d.Name):find("fire", 1, true) then
+                    table.insert(names, d:GetFullName())
+                    if #names >= 8 then break end
+                end
+            end
+            if #names > 0 then warn("候选: " .. table.concat(names, " | ")) end
             return
         end
 
-        local part = getTargetPart(bestObj)
-        local targetPos = part.Position
-        local dir = origin - targetPos
-        local flat = Vector3.new(dir.X, 0, dir.Z)
+        local flat = Vector3.new(origin.X - bestCenter.X, 0, origin.Z - bestCenter.Z)
         if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
         flat = flat.Unit
-
-        local dest = targetPos + flat * 4 + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0)
+        local destPos = bestCenter + flat * 5 + Vector3.new(0, CONFIG.TELEPORT_Y_OFFSET, 0)
+        local destCF = CFrame.lookAt(destPos, Vector3.new(bestCenter.X, destPos.Y, bestCenter.Z))
 
         task.spawn(function()
-            local endTime = os.clock() + 0.15
+            local endTime = os.clock() + 0.2
             while os.clock() < endTime do
                 local _, r = getCharacter()
                 if r then
@@ -392,15 +482,19 @@ do
                         r.AssemblyLinearVelocity = Vector3.zero
                         r.Velocity = Vector3.zero
                         r.RotVelocity = Vector3.zero
-                        r.CFrame = CFrame.new(dest)
+                        r.CFrame = destCF
                     end)
                 end
                 RunService.Heartbeat:Wait()
             end
         end)
 
-        triggerInteractions(bestObj, part, root)
-        print(string.format("[99Nights] 已传送到篝火 (%s)", bestObj:GetFullName()))
+        local part = getTargetPart(bestObj)
+        if part then
+            triggerInteractions(bestObj, part, root)
+        end
+
+        print(string.format("[99Nights] 已传送到篝火 (%s)，分数 %d，距离 %.1f", bestObj:GetFullName(), bestScore, bestDist))
     end
 
     -- 收集物品
@@ -429,11 +523,9 @@ do
                         if part then
                             local matched = false
                             if strictLog then
-                                -- 只认砍树掉落的原木：名称精确含 log 词，且未锚定，不是树本体
                                 local n = string.lower(obj.Name)
                                 matched = hasExactWord(n, kws)
                                 if matched and part.Anchored then
-                                    -- 锚定的通常是场景木头/篝火木柴，跳过
                                     matched = false
                                 end
                                 if matched and (n:find("tree", 1, true) or n:find("pine", 1, true) or n:find("fir", 1, true)) then
