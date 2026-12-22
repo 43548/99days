@@ -41,17 +41,12 @@ local Window = Library:CreateWindow({
     }
 })
 
--- 左侧栏 Tab
-local Tab_Function = Window:Tab({ ["Locked"] = false, ["Title"] = " 功能" })
+-- 左侧栏 Tab（只留传送和收集）
 local Tab_Teleport = Window:Tab({ ["Locked"] = false, ["Title"] = " 传送" })
 local Tab_Collect  = Window:Tab({ ["Locked"] = false, ["Title"] = " 收集" })
 
 do
-    -- 精确名称表（小写，完全匹配）
     local NAMES = {
-        CAMPFIRE = { "campfire" },
-        TREE     = { "tree", "pine", "fir", "spruce" },
-
         LOG      = { "log" },
         CARROT   = { "carrot" },
         BERRY    = { "berry" },
@@ -72,11 +67,9 @@ do
         },
     }
 
-    local CHOP_RADIUS = 45
-    local KILL_RADIUS = 45
     local collecting = false
 
-    local function getRoot()
+    local function getCharacter()
         local char = LocalPlayer.Character
         return char, char and char:FindFirstChild("HumanoidRootPart")
     end
@@ -119,7 +112,31 @@ do
         return nil
     end
 
-    local function triggerPickup(obj, part, root)
+    local function isInsideFireOrCampfire(obj)
+        local cur = obj
+        for _ = 1, 6 do
+            if not cur or cur == Workspace then break end
+            local n = string.lower(cur.Name)
+            if n:find("campfire", 1, true)
+                or n:find("camp fire", 1, true)
+                or n:find("camp_fire", 1, true)
+                or n:find("bonfire", 1, true)
+                or n:find("firepit", 1, true)
+                or n:find("fire pit", 1, true)
+                or n:find("fireplace", 1, true) then
+                return true
+            end
+            if cur:IsA("Model") or cur:IsA("Folder") or cur:IsA("BasePart") then
+                if cur:FindFirstChildWhichIsA("Fire", true) then
+                    return true
+                end
+            end
+            cur = cur.Parent
+        end
+        return false
+    end
+
+    local function fireTouch(obj, part, root)
         if not part then return end
         pcall(function()
             part.CanTouch = true
@@ -144,55 +161,49 @@ do
         end
     end
 
-    local function equipAnyTool(char)
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-        local tool = char and char:FindFirstChildOfClass("Tool")
-        if not tool and bp then
-            for _, t in ipairs(bp:GetChildren()) do
-                if t:IsA("Tool") then tool = t; break end
-            end
-        end
-        if tool and hum and tool.Parent ~= char then
-            pcall(function() hum:EquipTool(tool) end)
-        end
-        return tool
-    end
-
-    -- 传送到篝火（优先精确 Campfire，找不到则按 Fire 实例定位）
-    local function teleportToCampfire()
-        local _, root = getRoot()
-        if not root then return end
-
+    -- ============================================================
+    -- 传送到篝火
+    -- ============================================================
+    local function findCampfire()
+        local _, root = getCharacter()
+        if not root then return nil end
         local origin = root.Position
-        local targetObj, targetPos, bestDist = nil, nil, math.huge
+        local bestObj, bestPos, bestScore, bestDist = nil, nil, 0, math.huge
 
-        -- 1. 精确 campfire
         for _, obj in ipairs(Workspace:GetDescendants()) do
             if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerObj(obj) then
-                if exactMatch(obj.Name, NAMES.CAMPFIRE) then
-                    local pos = getPos(obj)
-                    if pos then
-                        local d = (pos - origin).Magnitude
-                        if d < bestDist then
-                            targetObj, targetPos, bestDist = obj, pos, d
+                local n = string.lower(obj.Name)
+                local score = 0
+                local pos = nil
+
+                if n:find("campfire", 1, true)
+                    or n:find("camp fire", 1, true)
+                    or n:find("camp_fire", 1, true)
+                    or n:find("bonfire", 1, true)
+                    or n:find("firepit", 1, true)
+                    or n:find("fire pit", 1, true) then
+                    score = score + 1000
+                end
+
+                if score < 1000 and (obj:IsA("BasePart") or obj:IsA("Model")) then
+                    local fire = obj:FindFirstChildWhichIsA("Fire", true)
+                    if fire then
+                        score = score + 500
+                        if fire.Parent and fire.Parent:IsA("BasePart") then
+                            pos = fire.Parent.Position
                         end
                     end
                 end
-            end
-        end
 
-        -- 2. 兜底：带 Fire 实例的模型/部件
-        if not targetObj then
-            for _, obj in ipairs(Workspace:GetDescendants()) do
-                if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerObj(obj) then
-                    local fire = obj:FindFirstChildWhichIsA("Fire", true)
-                    if fire then
-                        local pos = (fire.Parent and fire.Parent:IsA("BasePart")) and fire.Parent.Position or getPos(obj)
-                        if pos then
-                            local d = (pos - origin).Magnitude
-                            if d < bestDist then
-                                targetObj, targetPos, bestDist = obj, pos, d
+                if score > 0 then
+                    if not pos then
+                        pos = getPos(obj)
+                    end
+                    if pos then
+                        local d = (pos - origin).Magnitude
+                        if d < 5000 then
+                            if score > bestScore or (score == bestScore and d < bestDist) then
+                                bestObj, bestPos, bestScore, bestDist = obj, pos, score, d
                             end
                         end
                     end
@@ -200,28 +211,44 @@ do
             end
         end
 
-        if not targetObj or not targetPos then
+        return bestObj, bestPos, bestDist
+    end
+
+    local function teleportToCampfire()
+        local _, root = getCharacter()
+        if not root then
+            warn("[99Nights] 角色未就绪")
+            return
+        end
+
+        local bestObj, bestPos, bestDist = findCampfire()
+        if not bestObj or not bestPos then
             warn("[99Nights] 未找到篝火")
             return
         end
 
-        local dir = origin - targetPos
+        local origin = root.Position
+        local dir = origin - bestPos
         local flat = Vector3.new(dir.X, 0, dir.Z)
         if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
         flat = flat.Unit
 
-        local dest = targetPos + flat * 4 + Vector3.new(0, 3, 0)
-        local destCF = CFrame.lookAt(dest, Vector3.new(targetPos.X, dest.Y, targetPos.Z))
+        local destPos = bestPos + flat * 4 + Vector3.new(0, 3, 0)
+        local destCF = CFrame.lookAt(destPos, Vector3.new(bestPos.X, destPos.Y, bestPos.Z))
 
         local char = LocalPlayer.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then pcall(function() hum.Sit = false end) end
+        if hum then
+            pcall(function()
+                hum.Sit = false
+                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end)
+        end
 
-        -- 锁定 0.3 秒防服务端拉回
         task.spawn(function()
-            local endTime = os.clock() + 0.3
+            local endTime = os.clock() + 0.25
             while os.clock() < endTime do
-                local _, r = getRoot()
+                local _, r = getCharacter()
                 if r then
                     pcall(function()
                         r.Anchored = false
@@ -235,18 +262,23 @@ do
             end
         end)
 
-        local part = getPart(targetObj)
-        if part then triggerPickup(targetObj, part, root) end
-        print(string.format("[99Nights] 已传送到篝火 (%s)", targetObj:GetFullName()))
+        local part = getPart(bestObj)
+        if part then fireTouch(bestObj, part, root) end
+        print(string.format("[99Nights] 已传送到篝火 (%s)，距离 %.1f", bestObj:GetFullName(), bestDist))
     end
 
-    -- 拉取物资到玩家脚下（不移动玩家）
-    local function pullItems(namesList, label)
+    -- ============================================================
+    -- 收集：拉到脚底下（高频强制 CFrame + 触发拾取）
+    -- ============================================================
+    local function pullItems(namesList, label, strictLog)
         if collecting then return end
         collecting = true
 
-        local _, root = getRoot()
-        if not root then collecting = false; return end
+        local _, root = getCharacter()
+        if not root then
+            collecting = false
+            return
+        end
 
         local targets = {}
         local seenModels = {}
@@ -263,7 +295,12 @@ do
                     local part = getPart(obj)
                     if part then
                         local s = part.Size
-                        if s.X <= 25 and s.Y <= 25 and s.Z <= 25 then
+                        local tooBig = s.X > 25 or s.Y > 25 or s.Z > 25
+
+                        -- 收集木头时排除篝火内部/火堆附近的 Log，避免把篝火拉过来
+                        local isFireLog = strictLog and isInsideFireOrCampfire(obj)
+
+                        if not tooBig and not isFireLog then
                             table.insert(targets, { obj = obj, part = part })
                             if obj:IsA("Model") then
                                 seenModels[obj] = true
@@ -283,197 +320,66 @@ do
             return
         end
 
-        local count = 0
+        local _, r0 = getCharacter()
+        if not r0 then collecting = false; return end
+        local basePos = r0.Position
+
         for i, item in ipairs(targets) do
-            local _, r = getRoot()
-            if not r then break end
-
-            local angle = (i - 1) * (math.pi * 2 / math.max(#targets, 1))
-            local radius = 2.5 + (i % 3) * 1.2
-            local destCF = CFrame.new(r.Position + Vector3.new(math.cos(angle) * radius, 1, math.sin(angle) * radius))
-
             local obj, part = item.obj, item.part
-            if obj and obj.Parent and part and part.Parent then
-                pcall(function()
-                    if obj:IsA("Model") then
-                        for _, d in ipairs(obj:GetDescendants()) do
-                            if d:IsA("BasePart") then
-                                d.Anchored = false
-                                d.CanCollide = false
-                                d.AssemblyLinearVelocity = Vector3.zero
-                                d.Velocity = Vector3.zero
+            local angle = (i - 1) * (math.pi * 2 / math.max(#targets, 1))
+            local radius = 2.5 + (i % 3) * 1.0
+            local destCF = CFrame.new(basePos + Vector3.new(math.cos(angle) * radius, 1, math.sin(angle) * radius))
+
+            task.spawn(function()
+                local endTime = os.clock() + 0.18
+                while os.clock() < endTime do
+                    local _, r = getCharacter()
+                    if not r then break end
+                    local curDest = CFrame.new(r.Position + Vector3.new(math.cos(angle) * radius, 1, math.sin(angle) * radius))
+
+                    if obj and obj.Parent and part and part.Parent then
+                        pcall(function()
+                            if obj:IsA("Model") then
+                                for _, d in ipairs(obj:GetDescendants()) do
+                                    if d:IsA("BasePart") then
+                                        d.Anchored = false
+                                        d.CanCollide = false
+                                        d.CanTouch = true
+                                        d.AssemblyLinearVelocity = Vector3.zero
+                                        d.Velocity = Vector3.zero
+                                    end
+                                end
+                                obj:PivotTo(curDest)
+                            else
+                                part.Anchored = false
+                                part.CanCollide = false
+                                part.CanTouch = true
+                                part.CFrame = curDest
+                                part.AssemblyLinearVelocity = Vector3.zero
+                                part.Velocity = Vector3.zero
                             end
-                        end
-                        obj:PivotTo(destCF)
-                    else
-                        part.Anchored = false
-                        part.CanCollide = false
-                        part.CFrame = destCF
-                        part.AssemblyLinearVelocity = Vector3.zero
-                        part.Velocity = Vector3.zero
+                        end)
+
+                        fireTouch(obj, part, r)
                     end
-                end)
-
-                triggerPickup(obj, part, r)
-                count = count + 1
-            end
-
-            if i % 8 == 0 then task.wait() end
-        end
-
-        task.wait(0.08)
-        local _, r = getRoot()
-        if r then
-            for _, item in ipairs(targets) do
-                if item.obj and item.obj.Parent and item.part and item.part.Parent then
-                    triggerPickup(item.obj, item.part, r)
+                    RunService.Heartbeat:Wait()
                 end
-            end
+
+                local _, r = getCharacter()
+                if r and obj and obj.Parent and part and part.Parent then
+                    fireTouch(obj, part, r)
+                end
+            end)
         end
 
-        print(string.format("[99Nights] %s 已拉到脚下 (%d)", label, count))
+        task.wait(0.22)
+        print(string.format("[99Nights] %s 已拉到脚下，共 %d 个", label, #targets))
         collecting = false
     end
 
-    -- 砍树光环
-    local chopping, chopThread = false, nil
-    local function startChop()
-        if chopping then return end
-        chopping = true
-        chopThread = task.spawn(function()
-            while chopping do
-                local char, root = getRoot()
-                if char and root then
-                    local tool = equipAnyTool(char)
-                    local origin = root.Position
-                    local bestObj, bestPart, bestDist = nil, nil, math.huge
-
-                    for _, obj in ipairs(Workspace:GetDescendants()) do
-                        if (obj:IsA("BasePart") or obj:IsA("Model")) and not isPlayerObj(obj) then
-                            if exactMatch(obj.Name, NAMES.TREE) then
-                                local part = getPart(obj)
-                                if part then
-                                    local d = (part.Position - origin).Magnitude
-                                    if d <= CHOP_RADIUS and d < bestDist then
-                                        bestObj, bestPart, bestDist = obj, part, d
-                                    end
-                                end
-                            end
-                        end
-                    end
-
-                    if bestObj and bestPart then
-                        if bestDist > 6 then
-                            local pos = bestPart.Position
-                            local flat = Vector3.new(pos.X - origin.X, 0, pos.Z - origin.Z)
-                            if flat.Magnitude > 0.1 then flat = flat.Unit else flat = Vector3.new(0, 0, 1) end
-                            local dest = pos - flat * 4 + Vector3.new(0, 2, 0)
-                            pcall(function()
-                                root.CFrame = CFrame.lookAt(dest, Vector3.new(pos.X, dest.Y, pos.Z))
-                            end)
-                        end
-                        triggerPickup(bestObj, bestPart, root)
-                        if tool then pcall(function() tool:Activate() end) end
-                    end
-                end
-                task.wait(0.15)
-            end
-        end)
-    end
-
-    local function stopChop()
-        chopping = false
-        if chopThread then task.cancel(chopThread); chopThread = nil end
-    end
-
-    -- 杀戮光环
-    local killing, killThread = false, nil
-    local function startKill()
-        if killing then return end
-        killing = true
-        killThread = task.spawn(function()
-            while killing do
-                local char, root = getRoot()
-                if char and root then
-                    local tool = equipAnyTool(char)
-                    local origin = root.Position
-                    local bestObj, bestPart, bestDist = nil, nil, math.huge
-
-                    for _, obj in ipairs(Workspace:GetDescendants()) do
-                        if obj:IsA("Model") and not isPlayerObj(obj) then
-                            local hum = obj:FindFirstChildOfClass("Humanoid")
-                            if hum and hum.Health > 0 then
-                                local part = getPart(obj)
-                                if part then
-                                    local d = (part.Position - origin).Magnitude
-                                    if d <= KILL_RADIUS and d < bestDist then
-                                        bestObj, bestPart, bestDist = obj, part, d
-                                    end
-                                end
-                            end
-                        end
-                    end
-
-                    if bestObj and bestPart then
-                        if bestDist > 5 then
-                            local pos = bestPart.Position
-                            local flat = Vector3.new(pos.X - origin.X, 0, pos.Z - origin.Z)
-                            if flat.Magnitude > 0.1 then flat = flat.Unit else flat = Vector3.new(0, 0, 1) end
-                            local dest = pos - flat * 4 + Vector3.new(0, 2, 0)
-                            pcall(function()
-                                root.CFrame = CFrame.lookAt(dest, Vector3.new(pos.X, dest.Y, pos.Z))
-                            end)
-                        end
-                        triggerPickup(bestObj, bestPart, root)
-                        if tool then pcall(function() tool:Activate() end) end
-                    end
-                end
-                task.wait(0.15)
-            end
-        end)
-    end
-
-    local function stopKill()
-        killing = false
-        if killThread then task.cancel(killThread); killThread = nil end
-    end
-
-    -- UI：功能
-    Tab_Function:Input({
-        ["Title"] = "砍树范围",
-        ["Placeholder"] = "默认 45",
-        ["Value"] = tostring(CHOP_RADIUS),
-        ["Callback"] = function(v)
-            local n = tonumber(v)
-            if n and n > 0 then CHOP_RADIUS = n end
-        end
-    })
-
-    Tab_Function:Toggle({
-        ["Title"] = "砍树光环",
-        ["Callback"] = function(on)
-            if on then startChop() else stopChop() end
-        end
-    })
-
-    Tab_Function:Input({
-        ["Title"] = "杀戮范围",
-        ["Placeholder"] = "默认 45",
-        ["Value"] = tostring(KILL_RADIUS),
-        ["Callback"] = function(v)
-            local n = tonumber(v)
-            if n and n > 0 then KILL_RADIUS = n end
-        end
-    })
-
-    Tab_Function:Toggle({
-        ["Title"] = "杀戮光环",
-        ["Callback"] = function(on)
-            if on then startKill() else stopKill() end
-        end
-    })
-
+    -- ============================================================
     -- UI：传送
+    -- ============================================================
     Tab_Teleport:Button({
         ["Title"] = "传送到篝火",
         ["Callback"] = function()
@@ -481,39 +387,41 @@ do
         end
     })
 
+    -- ============================================================
     -- UI：收集
+    -- ============================================================
     Tab_Collect:Button({
         ["Title"] = "收集全部木头",
-        ["Callback"] = function() pullItems(NAMES.LOG, "木头") end
+        ["Callback"] = function() pullItems(NAMES.LOG, "木头(Log)", true) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集全部胡萝卜",
-        ["Callback"] = function() pullItems(NAMES.CARROT, "胡萝卜") end
+        ["Callback"] = function() pullItems(NAMES.CARROT, "胡萝卜(Carrot)", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集全部浆果",
-        ["Callback"] = function() pullItems(NAMES.BERRY, "浆果") end
+        ["Callback"] = function() pullItems(NAMES.BERRY, "浆果(Berry)", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有医疗用品",
-        ["Callback"] = function() pullItems(NAMES.MEDICAL, "医疗用品") end
+        ["Callback"] = function() pullItems(NAMES.MEDICAL, "医疗用品(Bandage/Medkit)", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有生肉",
-        ["Callback"] = function() pullItems(NAMES.RAWMEAT, "生肉") end
+        ["Callback"] = function() pullItems(NAMES.RAWMEAT, "生肉", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有铁",
-        ["Callback"] = function() pullItems(NAMES.IRON, "铁") end
+        ["Callback"] = function() pullItems(NAMES.IRON, "铁/废料", false) end
     })
 
     Tab_Collect:Button({
         ["Title"] = "收集所有燃烧品",
-        ["Callback"] = function() pullItems(NAMES.FUEL, "燃烧品") end
+        ["Callback"] = function() pullItems(NAMES.FUEL, "燃烧品", false) end
     })
 end
